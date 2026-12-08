@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: secret-santa-volume
+  labels:
+    app: secret-santa
+spec:
+  capacity:
+    storage: 8Gi
+  volumeMode: Filesystem
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: local-storage
+  local:
+    path: "/srv/secret-santa"
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - koto
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: secret-santa-volume-claim
+spec:
+  volumeName: secret-santa-volume
+  storageClassName: local-storage
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 8Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: secret-santa
+  labels:
+    app: secret-santa
+spec:
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: secret-santa
+  replicas: 1
+  template:
+    metadata:
+      labels:
+        app: secret-santa
+    spec:
+      containers:
+        - name: secret-santa
+          image: ghcr.io/rekyuu/secretsantaweb:1.1.0
+          imagePullPolicy: Always
+          env:
+            - name: SQLITE_DB_PATH
+              value: "/data/db.sqlite"
+            - name: X_ACCESS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: secret-santa-secrets
+                  key: x-access-token
+          ports:
+            - containerPort: 8000
+          volumeMounts:
+            - mountPath: "/data"
+              name: secret-santa-volume-mount
+      volumes:
+        - name: secret-santa-volume-mount
+          persistentVolumeClaim:
+            claimName: secret-santa-volume-claim
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: secret-santa
+spec:
+  type: ClusterIP
+  ports:
+  - name: http
+    targetPort: 8000
+    port: 80
+  selector:
+    app: secret-santa
+---
+apiVersion: traefik.containo.us/v1alpha1
+kind: IngressRoute
+metadata:
+  name: secret-santa
+spec:
+  routes:
+    - kind: Rule
+      match: Host(`santa.riichi.me`)
+      priority: 10
+      services:
+        - name: secret-santa
+          port: 80
